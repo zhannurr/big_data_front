@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   BarChart,
   Bar,
@@ -14,12 +14,56 @@ import {
 } from 'recharts';
 import { getTopObjects, getPriorityDistribution, getAspectFrequency } from './api';
 
+type TopObj = { object: string; complaints: number };
+
+function PrettyNumber(n: number) {
+  return n.toLocaleString(undefined);
+}
+
+function Card({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <div className="card">
+      <div className="card__head">
+        <div className="card__title">{title}</div>
+        <div className="card__right">{right}</div>
+      </div>
+      <div className="card__body">{children}</div>
+    </div>
+  );
+}
+
+function Skeleton({ rows = 8 }: { rows?: number }) {
+  return (
+    <div className="skeleton">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div className="skeleton__line" style={{ width: `${60 + (i % 5) * 7}%` }} key={i} />
+      ))}
+    </div>
+  );
+}
+
+function CustomTooltip({ active, payload, label }: any) {
+  if (!active || !payload || !payload.length) return null;
+  const p = payload[0];
+  return (
+    <div className="tooltip">
+      {label && <div className="tooltip__label">{label}</div>}
+      <div className="tooltip__row">
+        <span className="dot" style={{ background: p.color || p.fill }} />
+        <span>{p.name || p.dataKey}: </span>
+        <b>{PrettyNumber(p.value)}</b>
+      </div>
+    </div>
+  );
+}
+
 function App() {
-  const [topObjects, setTopObjects] = useState<Array<{ object: string; complaints: number }>>([]);
+  const [topObjects, setTopObjects] = useState<TopObj[]>([]);
   const [priorityDistribution, setPriorityDistribution] = useState<Record<string, number>>({});
   const [aspectFrequency, setAspectFrequency] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
 
   const fetchData = async () => {
     setLoading(true);
@@ -33,6 +77,7 @@ function App() {
       setTopObjects(topData);
       setPriorityDistribution(priorityData);
       setAspectFrequency(aspectData);
+      setLastUpdate(new Date());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка загрузки данных');
     } finally {
@@ -42,102 +87,182 @@ function App() {
 
   useEffect(() => {
     fetchData();
+    const id = setInterval(fetchData, 120000);
+    return () => clearInterval(id);
   }, []);
 
-  // Преобразуем данные для графиков
-  const priorityData = Object.entries(priorityDistribution).map(([name, value]) => ({
-    name: name.charAt(0).toUpperCase() + name.slice(1),
-    value,
-  }));
+  const priorityData = useMemo(
+    () =>
+      Object.entries(priorityDistribution).map(([name, value]) => ({
+        name: name.charAt(0).toUpperCase() + name.slice(1),
+        value,
+      })),
+    [priorityDistribution]
+  );
 
-  const aspectData = Object.entries(aspectFrequency)
-    .map(([name, value]) => ({ name, value }))
-    .sort((a, b) => (b.value as number) - (a.value as number));
+  const aspectData = useMemo(
+    () =>
+      Object.entries(aspectFrequency)
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => (b.value as number) - (a.value as number)),
+    [aspectFrequency]
+  );
 
-  const COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e'];
+  const COLORS = ['#D1FE17', '#4eaec4', '#FF00E1', '#ed410d', '#29FF6A'];
+  const ACCENT = '#D1FE17';
 
   if (loading) {
-    return <div className="loading">Загрузка данных...</div>;
+    return (
+      <div className="page">
+        <Header />
+        <Card title="Топ объектов">
+          <Skeleton rows={10} />
+        </Card>
+        <Card title="Распределение по приоритетам">
+          <div className="skeleton__pie" />
+          <div className="skeleton__legend">
+            <div />
+            <div />
+            <div />
+            <div />
+          </div>
+        </Card>
+        <Card title="Частота аспектов">
+          <Skeleton rows={8} />
+        </Card>
+      </div>
+    );
   }
 
   if (error) {
     return (
-      <div className="error">
-        <strong>Ошибка:</strong> {error}
-        <br />
-        <button onClick={fetchData}>Попробовать снова</button>
+      <div className="page">
+        <Header />
+        <div className="error">
+          <div className="error__title">Не удалось загрузить данные</div>
+          <div className="error__msg">{error}</div>
+          <button className="btn btn--primary" onClick={fetchData}>Попробовать снова</button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div>
-      <h1>Панель анализа жалоб</h1>
-
-      {/* Топ объектов */}
-      <div className="chart-container">
-        <div className="chart-title">Топ маршрутов/водителей с наибольшим количеством жалоб</div>
-        <ResponsiveContainer width="100%" height={400}>
-          <BarChart data={topObjects} layout="vertical">
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis type="number" />
-            <YAxis dataKey="object" type="category" width={200} />
-            <Tooltip />
-            <Legend />
-            <Bar dataKey="complaints" fill="#ef4444" name="Количество жалоб" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Распределение по приоритетам */}
-      <div className="chart-container">
-        <div className="chart-title">Распределение по приоритетам</div>
-        <ResponsiveContainer width="100%" height={400}>
-          <PieChart>
-            <Pie
-              data={priorityData}
-              cx="50%"
-              cy="50%"
-              labelLine={false}
-              label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
-              outerRadius={120}
-              fill="#8884d8"
-              dataKey="value"
-            >
-              {priorityData.map((entry, index) => (
-                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-              ))}
-            </Pie>
-            <Tooltip />
-            <Legend />
-          </PieChart>
-        </ResponsiveContainer>
-        <div style={{ marginTop: '20px', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
-          {Object.entries(priorityDistribution).map(([key, value], index) => (
-            <div key={key} style={{ padding: '10px', background: '#f5f5f5', borderRadius: '4px' }}>
-              <strong>{key.charAt(0).toUpperCase() + key.slice(1)}:</strong> {value}
-            </div>
-          ))}
+    <div className="page">
+      <Header />
+      <div className="page__meta">
+        <div className="chip chip--soft">
+          {lastUpdate ? `Обновлено: ${lastUpdate.toLocaleTimeString()}` : '—'}
         </div>
+        <button className="btn btn--ghost" onClick={fetchData}>Обновить</button>
       </div>
 
-      {/* Частота аспектов */}
-      <div className="chart-container">
-        <div className="chart-title">Частота аспектов</div>
-        <ResponsiveContainer width="100%" height={400}>
-          <BarChart data={aspectData}>
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="name" angle={-20} textAnchor="end" height={100} />
-            <YAxis />
-            <Tooltip />
-            <Legend />
-            <Bar dataKey="value" fill="#8b5cf6" name="Количество жалоб" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      <Card title="Топ маршрутов/водителей по количеству жалоб" right={<SmallHint text="Кликайте столбцы" />}>
+        <div className="chart-wrap">
+          <ResponsiveContainer width="100%" height={420}>
+            <BarChart data={topObjects} layout="vertical" className="fade-in">
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#333" />
+              <XAxis type="number" tickFormatter={PrettyNumber} stroke="#999" />
+              <YAxis dataKey="object" type="category" width={220} stroke="#999" />
+              <Tooltip content={<CustomTooltip />} />
+              <Legend />
+              <Bar
+                dataKey="complaints"
+                name="Количество жалоб"
+                fill="url(#gradCustom)"
+                radius={[6, 6, 6, 6]}
+                isAnimationActive
+                animationDuration={900}
+                animationBegin={100}
+              />
+              <defs>
+                <linearGradient id="gradCustom" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#D1FE17" />
+                  <stop offset="100%" stopColor="#4eaec4" />
+                </linearGradient>
+              </defs>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+
+      <Card title="Распределение по приоритетам" right={<SmallHint text="% от всех жалоб" />}>
+        <div className="grid grid--two">
+          <div className="chart-wrap">
+            <ResponsiveContainer width="100%" height={360}>
+              <PieChart className="pop-in">
+                <Pie
+                  data={priorityData}
+                  cx="50%"
+                  cy="50%"
+                  labelLine={false}
+                  label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                  outerRadius={130}
+                  innerRadius={64}
+                  dataKey="value"
+                  isAnimationActive
+                  animationDuration={800}
+                >
+                  {priorityData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip content={<CustomTooltip />} />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+
+          <ul className="stats">
+            {priorityData.map((p, i) => (
+              <li className="stats__item" key={p.name}>
+                <span className="dot" style={{ background: COLORS[i % COLORS.length] }} />
+                <span className="stats__name">{p.name}</span>
+                <span className="stats__val">{PrettyNumber(p.value)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Card>
+
+      <Card title="Частота аспектов (топ проблем)">
+        <div className="chart-wrap">
+          <ResponsiveContainer width="100%" height={420}>
+            <BarChart data={aspectData} className="fade-in">
+              <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+              <XAxis dataKey="name" angle={-16} textAnchor="end" height={80} stroke="#999" />
+              <YAxis tickFormatter={PrettyNumber} stroke="#999" />
+              <Tooltip content={<CustomTooltip />} />
+              <Legend />
+              <Bar
+                dataKey="value"
+                name="Количество жалоб"
+                fill={ACCENT}
+                radius={[6, 6, 0, 0]}
+                isAnimationActive
+                animationDuration={900}
+                animationBegin={150}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
     </div>
   );
 }
 
-export default App;
+function SmallHint({ text }: { text: string }) {
+  return <span className="hint">{text}</span>;
+}
 
+function Header() {
+  return (
+    <header className="header" style={{ color: '#D1FE17' }}>
+      <h1 className="brand" style={{ color: '#D1FE17' }}>
+        <span className="brand__mini" style={{ color: '#D1FE17' }}>AI</span> Complaint Analytics
+      </h1>
+    </header>
+  );
+}
+
+export default App;
